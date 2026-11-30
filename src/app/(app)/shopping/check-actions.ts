@@ -16,8 +16,13 @@ export async function setItemChecked(
 ): Promise<{ error?: string }> {
   const supabase = await createClient();
 
+  // checked_at is set on every tick, not just the first. A bare upsert would
+  // leave an old timestamp in place, so an item ticked, expired and ticked
+  // again would come back already expired.
   const { error } = checked
-    ? await supabase.from("shopping_checks").upsert({ item_key: itemKey })
+    ? await supabase
+        .from("shopping_checks")
+        .upsert({ item_key: itemKey, checked_at: new Date().toISOString() })
     : await supabase.from("shopping_checks").delete().eq("item_key", itemKey);
 
   return error ? { error: error.message } : {};

@@ -388,3 +388,62 @@ export function buildShoppingList(
 
   return { toBuy, covered };
 }
+
+/**
+ * How long a tick survives on its own, with nothing else to vouch for it.
+ *
+ * Long enough to walk a supermarket and get home — including the case where
+ * you stand in the aisle, remember a meal, and plan it there, which would
+ * otherwise clear the basket you're halfway through filling.
+ */
+const SHOP_GRACE_MS = 4 * 60 * 60 * 1000;
+
+/**
+ * Which ticks still belong to the shop you're looking at.
+ *
+ * A tick is a fact about one trip — "the avocado is in the basket" — but it
+ * was stored as a fact about the account, keyed by item name and cleared only
+ * by the Reset button. So an avocado ticked a fortnight ago stayed ticked, and
+ * any new recipe that happened to call for one arrived pre-bought. The list
+ * came up with most of it crossed off and had to be unpicked by hand, which is
+ * worse than no ticks at all: an unticked list is merely unhelpful, a wrongly
+ * ticked one tells you to skip something you need.
+ *
+ * A tick survives if either still holds:
+ *
+ *  - nothing has been planned since it was made. The list hasn't moved, so
+ *    the basket hasn't either, and what you bought on Sunday is still bought
+ *    on Tuesday.
+ *  - it was made in the last few hours. You're on the trip now, and planning
+ *    a meal from the car park shouldn't empty your basket.
+ *
+ * Planning something new is what retires the rest, rather than a clock alone,
+ * because that's the moment the list stops being the one you shopped.
+ */
+export function liveChecks(
+  rows: { item_key: string; checked_at: string }[],
+  /** When the most recent meal was added to the plan, or null if none is. */
+  latestPlannedAt: string | null,
+  now: Date,
+): string[] {
+  const cutoff = staleCheckCutoff(latestPlannedAt, now);
+  if (cutoff == null) return rows.map((r) => r.item_key);
+  return rows
+    .filter((r) => Date.parse(r.checked_at) > cutoff)
+    .map((r) => r.item_key);
+}
+
+/**
+ * The instant at or before which a tick is dead, for sweeping the rows away.
+ * null means none of them are — there's nothing planned to have retired them.
+ *
+ * A tick dies only when both rules above fail it, so the cutoff is the earlier
+ * of the two: it has to be older than the newest plan *and* out of grace.
+ */
+export function staleCheckCutoff(
+  latestPlannedAt: string | null,
+  now: Date,
+): number | null {
+  if (latestPlannedAt == null) return null;
+  return Math.min(Date.parse(latestPlannedAt), now.getTime() - SHOP_GRACE_MS);
+}
