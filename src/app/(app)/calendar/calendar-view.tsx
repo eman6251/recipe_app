@@ -8,12 +8,12 @@ import {
   calendarGrid,
   dayLabel,
   fromISODate,
-  startOfWeek,
   isSameDay,
   monthLabel,
   toISODate,
   WEEKDAY_LABELS,
 } from "@/lib/dates";
+import type { BatchRef } from "@/lib/batches";
 import { macrosForServings, sumMacros, ZERO_MACROS } from "@/lib/macros";
 import type { Macros } from "@/lib/types";
 import { MealDialog, SLOT_ORDER, SLOT_STYLES } from "@/components/meal-dialog";
@@ -32,20 +32,19 @@ const HOVER_DELAY_MS = 500;
 function DayPopover({
   day,
   dayMeals,
-  weeklyPortions,
+  batchPortions,
   style,
   onMouseEnter,
   onMouseLeave,
 }: {
   day: Date;
   dayMeals: PlannedMealWithRecipe[];
-  /** `weekStart|recipeId` → portions planned that week, for scaling links. */
-  weeklyPortions: Map<string, number>;
+  /** Meal id → the cook it belongs to, for scaling links. */
+  batchPortions: Record<string, BatchRef>;
   style: React.CSSProperties;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
 }) {
-  const weekKey = toISODate(startOfWeek(day));
   let total: Macros = ZERO_MACROS;
   let missing = 0;
   for (const meal of dayMeals) {
@@ -70,8 +69,7 @@ function DayPopover({
           <li key={meal.id}>
             <Link
               href={`/recipes/${meal.recipe_id}?portions=${
-                weeklyPortions.get(`${weekKey}|${meal.recipe_id}`) ??
-                meal.servings
+                batchPortions[meal.id]?.portions ?? meal.servings
               }`}
               className="block rounded-lg px-2 py-1.5 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
             >
@@ -120,12 +118,20 @@ export function CalendarView({
   year,
   monthIdx,
   meals,
+  batchPortions,
   recipes,
   addRecipeId,
 }: {
   year: number;
   monthIdx: number;
   meals: PlannedMealWithRecipe[];
+  /**
+   * Meal id → portions in the whole cook it belongs to. Computed on the
+   * server, which fetches past the grid's edges: a batch straddling a week
+   * or a month is still one cook, and counting only the visible part is what
+   * sent you to a recipe scaled for five when seven were planned.
+   */
+  batchPortions: Record<string, BatchRef>;
   recipes: RecipeOption[];
   /** Set when you arrived from a recipe, to be planned onto a day. */
   addRecipeId?: string;
@@ -227,14 +233,6 @@ export function CalendarView({
   }
   for (const list of byDate.values()) {
     list.sort((a, b) => SLOT_ORDER[a.meal_slot] - SLOT_ORDER[b.meal_slot]);
-  }
-
-  // A batch is cooked once per week, so a link out of the calendar should
-  // scale to that week's total for the recipe rather than one day's portion.
-  const weeklyPortions = new Map<string, number>();
-  for (const meal of meals) {
-    const key = `${toISODate(startOfWeek(fromISODate(dateOf(meal))))}|${meal.recipe_id}`;
-    weeklyPortions.set(key, (weeklyPortions.get(key) ?? 0) + meal.servings);
   }
 
   const prev = new Date(year, monthIdx - 1, 1);
@@ -461,7 +459,7 @@ export function CalendarView({
             <DayPopover
               day={fromISODate(hover.iso)}
               dayMeals={byDate.get(hover.iso) ?? []}
-              weeklyPortions={weeklyPortions}
+              batchPortions={batchPortions}
               style={hover.style}
               onMouseEnter={cancelClose}
               onMouseLeave={scheduleClose}

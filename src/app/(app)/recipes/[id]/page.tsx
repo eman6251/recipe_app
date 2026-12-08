@@ -2,6 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Clock, ExternalLink, Flame, Pencil } from "lucide-react";
 import { currentUserId, getRecipe } from "@/lib/queries/recipes";
+import { listPlannedMealsForRecipe } from "@/lib/queries/planner";
+import {
+  BATCH_PADDING_DAYS,
+  currentOrNextBatch,
+  groupIntoBatches,
+} from "@/lib/batches";
+import { addDays, toISODate } from "@/lib/dates";
 import { createClient } from "@/lib/supabase/server";
 import { InfoTip } from "@/components/info-tip";
 import { RecipeSocial } from "./recipe-social";
@@ -19,9 +26,38 @@ export default async function RecipeDetailPage({
   searchParams: Promise<{ portions?: string }>;
 }) {
   const [{ id }, { portions }] = await Promise.all([params, searchParams]);
-  const plannedPortions = portions ? Number(portions) : undefined;
   const recipe = await getRecipe(id);
   if (!recipe) notFound();
+
+  /*
+   * Scale to the cook you're in the middle of, without being told.
+   *
+   * The page used to learn its portions only from a ?portions= link, so
+   * opening a recipe any other way — a search, a bookmark, the recipe box —
+   * showed the recipe's own yield while the fridge held a batch of seven.
+   * Standing in the kitchen on the Monday you're cooking, the number you
+   * want is the one you planned, and the page can work that out for itself.
+   *
+   * The link's number still wins when there is one: it names a specific meal
+   * you clicked, which is a more direct statement of intent than the date.
+   */
+  const today = toISODate(new Date());
+  const plannedBatch = currentOrNextBatch(
+    groupIntoBatches(
+      await listPlannedMealsForRecipe(
+        id,
+        toISODate(addDays(new Date(), -BATCH_PADDING_DAYS)),
+        toISODate(addDays(new Date(), 60)),
+      ),
+    ),
+    today,
+  );
+
+  const linked = portions ? Number(portions) : undefined;
+  const plannedPortions =
+    linked && Number.isFinite(linked) && linked > 0
+      ? linked
+      : (plannedBatch?.portions ?? undefined);
 
   const macros = recipe.macros_per_serving;
 
@@ -164,11 +200,9 @@ export default async function RecipeDetailPage({
 
       <RecipeView
         recipe={recipe}
-        plannedPortions={
-          plannedPortions && Number.isFinite(plannedPortions)
-            ? plannedPortions
-            : undefined
-        }
+        plannedPortions={plannedPortions}
+        plannedCookOn={linked ? undefined : plannedBatch?.cookedOn}
+        plannedUpcoming={!linked && (plannedBatch?.cookedOn ?? "") > today}
       />
     </article>
   );

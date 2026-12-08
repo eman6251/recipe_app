@@ -104,3 +104,39 @@ export async function listRecipeOptions(): Promise<RecipeOption[]> {
   if (error) throw new Error(`Failed to load recipes: ${error.message}`);
   return data ?? [];
 }
+
+export type PlannedMealLite = {
+  id: string;
+  recipe_id: string;
+  planned_on: string;
+  servings: number;
+  cooked: boolean;
+};
+
+/**
+ * Every portion of one recipe planned in [from, to] — enough to work out
+ * which cook you're in the middle of, and nothing else.
+ *
+ * Lets a recipe page scale itself to the batch you're actually making without
+ * being told the number by whatever link you followed. RLS keeps this to your
+ * own plan, so opening someone else's shared recipe shows your plan of it.
+ */
+export async function listPlannedMealsForRecipe(
+  recipeId: string,
+  from: string,
+  to: string,
+): Promise<PlannedMealLite[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("planned_meals")
+    .select("id, recipe_id, planned_on, servings, cooked")
+    .eq("recipe_id", recipeId)
+    .gte("planned_on", from)
+    .lte("planned_on", to)
+    .order("planned_on");
+
+  // Tolerant: the recipe itself is the point of the page, and failing to read
+  // the plan only costs the scale defaulting to the recipe's own yield.
+  if (error) return [];
+  return data ?? [];
+}

@@ -6,7 +6,6 @@ import { gramsToVolume, hasConvertibleLines } from "@/lib/volume";
 import type { RecipeWithIngredients } from "@/lib/types";
 
 const MULTIPLIERS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3];
-const STEP = 0.25;
 
 const UNIT_MODES = [
   { id: "original", label: "Original" },
@@ -18,6 +17,20 @@ const UNIT_MODES = [
 type UnitMode = (typeof UNIT_MODES)[number]["id"];
 
 const GRAMS_PER_OUNCE = 28.3495;
+
+/**
+ * A cook day in the words you'd use about it. Parsed as local time rather
+ * than through Date(iso), which reads a bare date as UTC and can name
+ * yesterday for anyone west of Greenwich.
+ */
+function cookDayLabel(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", {
+    weekday: "long",
+    month: "short",
+    day: "numeric",
+  });
+}
 
 /**
  * Amount for one ingredient line at the current scale and unit mode.
@@ -56,10 +69,16 @@ function formatAmount(
 export function RecipeView({
   recipe,
   plannedPortions,
+  plannedCookOn,
+  plannedUpcoming,
 }: {
   recipe: RecipeWithIngredients;
-  /** Portions planned for this recipe in a week, arrived at from the planner. */
+  /** Portions in the cook this page is scaled to, however it was arrived at. */
   plannedPortions?: number;
+  /** The day that cook starts, when the page worked it out from your plan. */
+  plannedCookOn?: string;
+  /** True when that cook hasn't started yet, so the wording can look ahead. */
+  plannedUpcoming?: boolean;
 }) {
   // Cooking for a planned week means cooking a scaled batch, so open at that
   // scale rather than the recipe's own yield.
@@ -69,6 +88,14 @@ export function RecipeView({
       : null;
 
   const [multiplier, setMultiplier] = useState(plannedMultiplier ?? 1);
+  /*
+   * What's in the servings box while you're typing in it.
+   *
+   * Held apart from the multiplier so a half-typed number is still a number
+   * you can finish: without it, clearing the field to type "12" reads as 0
+   * and the whole recipe collapses to nothing between the two keystrokes.
+   */
+  const [servingsDraft, setServingsDraft] = useState<string | null>(null);
   const [unitMode, setUnitMode] = useState<UnitMode>("original");
   const [checkedSteps, setCheckedSteps] = useState<Set<number>>(new Set());
 
@@ -83,7 +110,21 @@ export function RecipeView({
 
   const scaled = multiplier !== 1;
 
-  const scaledServings = recipe.servings * multiplier;
+  const baseServings = recipe.servings || 1;
+  const scaledServings = baseServings * multiplier;
+
+  /*
+   * Scaling is stated in servings, not in multiples.
+   *
+   * Meal prep is planned as "seven portions", and a recipe that makes four
+   * puts that at 1.75× — a number nobody reaches for, and one the old
+   * quarter-step buttons could only stumble onto. The multiple is still the
+   * thing being applied underneath; it just stopped being the thing you have
+   * to do arithmetic in.
+   */
+  const setServings = (n: number) => setMultiplier(Math.max(0.05, n / baseServings));
+  const stepServings = (by: number) =>
+    setServings(Math.max(1, Math.round(scaledServings + by)));
 
   // Preserve ingredient-group ordering while bucketing rows.
   const groups = useMemo(() => {
@@ -114,12 +155,51 @@ export function RecipeView({
       {/* Ingredients column */}
       <section className="rounded-xl border border-black/10 bg-surface p-6 dark:border-white/10">
         <h2 className="text-lg font-semibold">Ingredients</h2>
-        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          {formatQuantity(scaledServings)}{" "}
-          {scaledServings === 1 ? "serving" : "servings"}
-        </p>
-
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-xs text-zinc-500 dark:text-zinc-400">Makes</span>
+
+          {/*
+            The servings box, which is both the readout and the control — the
+            number you read is the number you can change. 16px on purpose:
+            anything smaller and iOS zooms the page when you tap into it.
+          */}
+          <div className="flex items-center rounded-lg border border-black/10 dark:border-white/10">
+            <button
+              onClick={() => stepServings(-1)}
+              disabled={scaledServings <= 1}
+              aria-label="One fewer serving"
+              className="px-2.5 py-1 text-zinc-600 transition-colors hover:bg-black/5 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-white/5"
+            >
+              −
+            </button>
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label="Servings to make"
+              value={servingsDraft ?? formatQuantity(scaledServings)}
+              onChange={(e) => {
+                setServingsDraft(e.target.value);
+                const n = Number(e.target.value);
+                if (Number.isFinite(n) && n > 0) setServings(n);
+              }}
+              onFocus={(e) => e.currentTarget.select()}
+              onBlur={() => setServingsDraft(null)}
+              className="w-12 border-x border-black/10 bg-transparent py-1 text-center text-base font-medium tabular-nums outline-none focus:bg-amber-400/10 dark:border-white/10"
+            />
+            <button
+              onClick={() => stepServings(1)}
+              aria-label="One more serving"
+              className="px-2.5 py-1 text-zinc-600 transition-colors hover:bg-black/5 dark:text-zinc-400 dark:hover:bg-white/5"
+            >
+              +
+            </button>
+          </div>
+          <span className="text-xs text-zinc-500 dark:text-zinc-400">
+            {scaledServings === 1 ? "serving" : "servings"}
+          </span>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <span className="text-xs text-zinc-500 dark:text-zinc-400">Scale</span>
 
           <div className="flex flex-wrap items-center rounded-lg border border-black/10 p-0.5 dark:border-white/10">
@@ -138,31 +218,17 @@ export function RecipeView({
             ))}
           </div>
 
-          {/* Quarter steps for anything the presets don't cover — 3½×, 5×. */}
-          <div className="flex items-center rounded-lg border border-black/10 dark:border-white/10">
-            <button
-              onClick={() =>
-                setMultiplier((m) => Math.max(STEP, Math.round((m - STEP) * 100) / 100))
-              }
-              disabled={multiplier <= STEP}
-              aria-label="Scale down"
-              className="px-2 py-1 text-sm text-zinc-600 transition-colors hover:bg-black/5 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-white/5"
-            >
-              −
-            </button>
-            <span className="min-w-10 px-1 text-center text-xs font-medium tabular-nums">
-              {formatQuantity(multiplier)}×
+          {/*
+            The multiple, as a readout rather than a control. The servings box
+            above reaches any value the old quarter-step buttons could and
+            plenty they couldn't; what's left worth showing is how far the
+            recipe has been pushed, which is what tells you a tray won't fit.
+          */}
+          {scaled ? (
+            <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+              = {formatQuantity(multiplier)}× the recipe
             </span>
-            <button
-              onClick={() =>
-                setMultiplier((m) => Math.min(20, Math.round((m + STEP) * 100) / 100))
-              }
-              aria-label="Scale up"
-              className="px-2 py-1 text-sm text-zinc-600 transition-colors hover:bg-black/5 dark:text-zinc-400 dark:hover:bg-white/5"
-            >
-              +
-            </button>
-          </div>
+          ) : null}
         </div>
 
         {anyGrams ? (
@@ -204,7 +270,13 @@ export function RecipeView({
               <>
                 Scaled for the <strong>{formatQuantity(plannedPortions)}</strong>{" "}
                 {plannedPortions === 1 ? "portion" : "portions"} you have
-                planned — the recipe itself makes {formatQuantity(recipe.servings)}.
+                planned
+                {plannedCookOn
+                  ? plannedUpcoming
+                    ? ` for the cook starting ${cookDayLabel(plannedCookOn)}`
+                    : ` for the cook you're on, started ${cookDayLabel(plannedCookOn)}`
+                  : ""}{" "}
+                — the recipe itself makes {formatQuantity(recipe.servings)}.
               </>
             ) : (
               <>

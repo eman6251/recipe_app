@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/page-header";
 import { addDays, fromISODate, startOfWeek, toISODate } from "@/lib/dates";
+import { BATCH_PADDING_DAYS, indexByMeal } from "@/lib/batches";
 import { listPlannedMeals, listRecipeOptions } from "@/lib/queries/planner";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUser } from "@/lib/supabase/user";
@@ -23,11 +24,24 @@ export default async function WeekPage({
   const supabase = await createClient();
   const user = await getCurrentUser();
 
-  // Deliberately tolerant, unlike the profile page: a goal that can't be read
-  // means no goal line, which costs nothing. Failing the whole week's plan
-  // over an optional target would be the wrong trade.
-  const [meals, recipes, { data: profile }] = await Promise.all([
-    listPlannedMeals(from, to),
+  /*
+   * Padded by a batch's reach either side of the week, so portions can be
+   * counted per cook rather than per week. A batch started on the Monday and
+   * eaten into the next week is one cook of seven, not a cook of five plus a
+   * cook of two, and the prep list exists to tell you what to cook.
+   *
+   * The week's own macros still come from the week's own meals — you eat five
+   * of those portions this week — so only the padded copy is batched.
+   *
+   * The profile read is deliberately tolerant, unlike the profile page: a goal
+   * that can't be read means no goal line, which costs nothing. Failing the
+   * whole week's plan over an optional target would be the wrong trade.
+   */
+  const [padded, recipes, { data: profile }] = await Promise.all([
+    listPlannedMeals(
+      toISODate(addDays(weekStart, -BATCH_PADDING_DAYS)),
+      toISODate(addDays(weekStart, 6 + BATCH_PADDING_DAYS)),
+    ),
     listRecipeOptions(),
     supabase
       .from("profiles")
@@ -36,6 +50,9 @@ export default async function WeekPage({
       .maybeSingle(),
   ]);
 
+  const batches = indexByMeal(padded);
+  const meals = padded.filter((m) => m.planned_on >= from && m.planned_on <= to);
+
   return (
     <>
       <PageHeader
@@ -43,9 +60,11 @@ export default async function WeekPage({
         description="Your meal-prep plan and macro breakdown."
         info={
           <>
-            The <strong>prep list</strong> at the top has one row per recipe,
+            The <strong>prep list</strong> at the top has one row per cook,
             however many days it&apos;s spread across — you cook a batch once, so
-            you check it off once. Macros come from each recipe&apos;s computed
+            you check it off once. Its portion count is the whole cook, including
+            any portions that fall into the next week, since that&apos;s what you
+            stand at the stove and make. Macros come from each recipe&apos;s computed
             per-serving values times the portions planned. The{" "}
             <strong>daily average</strong> counts only days with three or more
             meals on them — a day with a single lunch planned isn&apos;t a light
@@ -70,6 +89,7 @@ export default async function WeekPage({
       <WeekView
         weekStart={from}
         meals={meals}
+        batches={batches}
         recipes={recipes}
         dailyCalorieGoal={profile?.daily_calorie_goal ?? null}
       />

@@ -30,6 +30,7 @@ import type {
 import type { Macros } from "@/lib/types";
 import { useToast } from "@/components/toast";
 import { MacroDonut } from "@/components/macro-donut";
+import type { BatchRef } from "@/lib/batches";
 import { dailyFiberGoal } from "@/lib/macros";
 
 function mealMacros(meal: PlannedMealWithRecipe): Macros | null {
@@ -84,11 +85,19 @@ function MacroStrip({
 export function WeekView({
   weekStart,
   meals,
+  batches,
   recipes,
   dailyCalorieGoal,
 }: {
   weekStart: string; // YYYY-MM-DD of week start
   meals: PlannedMealWithRecipe[];
+  /**
+   * Meal id → the cook it belongs to. Computed on the server, which reads a
+   * batch's reach past both ends of the week: a cook that starts on the
+   * Monday and runs into next week is one batch of seven, not this week's
+   * five.
+   */
+  batches: Record<string, BatchRef>;
   recipes: RecipeOption[];
   /** From the profile; null when nobody has set one. */
   dailyCalorieGoal: number | null;
@@ -232,24 +241,44 @@ export function WeekView({
   const scopedFiberTarget = perWeek ? fiberTarget * 7 : fiberTarget;
   const fiber = scoped.fiber_g;
 
-  // One entry per distinct recipe in the week, with its total portions.
-  // A recipe counts as cooked once every planned portion is checked off.
+  /*
+   * One entry per cook, with the portions and days of that whole cook.
+   *
+   * Both figures come from the batch rather than from the rows visible this
+   * week, because the prep list answers "what do I stand at the stove and
+   * make" — and you make the whole batch on the Monday whether or not the
+   * last portion is eaten the following Sunday. Counting only this week's
+   * rows reported seven portions as five, and sent the recipe link along
+   * with the same undercount.
+   *
+   * A recipe still counts as cooked once every portion on screen is checked
+   * off, which is the week view's own convention for the tick.
+   */
   const prepMap = new Map<
     string,
-    { recipeId: string; title: string; portions: number; days: number; cooked: boolean }
+    { key: string; recipeId: string; title: string; portions: number; days: number; cooked: boolean }
   >();
   for (const meal of optimisticMeals) {
-    const existing = prepMap.get(meal.recipe_id);
+    // An optimistically added meal has no batch yet — the server computes
+    // those — so it falls back to describing just itself until the refresh.
+    const batch = batches[meal.id];
+    const key = batch?.key ?? meal.recipe_id;
+    const existing = prepMap.get(key);
     if (existing) {
-      existing.portions += meal.servings;
-      existing.days += 1;
+      // With a batch in hand the totals are already whole; without one,
+      // they're accumulated row by row as before.
+      if (!batch) {
+        existing.portions += meal.servings;
+        existing.days += 1;
+      }
       existing.cooked = existing.cooked && meal.cooked;
     } else {
-      prepMap.set(meal.recipe_id, {
+      prepMap.set(key, {
+        key,
         recipeId: meal.recipe_id,
         title: meal.recipes.title,
-        portions: meal.servings,
-        days: 1,
+        portions: batch?.portions ?? meal.servings,
+        days: batch?.days ?? 1,
         cooked: meal.cooked,
       });
     }
@@ -440,7 +469,7 @@ export function WeekView({
 
           <ul className="mt-3 flex flex-col gap-2">
             {prepList.map((entry) => (
-              <li key={entry.recipeId} className="flex items-center gap-3">
+              <li key={entry.key} className="flex items-center gap-3">
                 <button
                   onClick={() =>
                     toggleCooked(entry.recipeId, !entry.cooked, entry.title)
@@ -553,7 +582,7 @@ export function WeekView({
 
                         <Link
                           href={`/recipes/${meal.recipe_id}?portions=${
-                            prepMap.get(meal.recipe_id)?.portions ?? meal.servings
+                            batches[meal.id]?.portions ?? meal.servings
                           }`}
                           className={`truncate text-sm hover:underline ${
                             meal.cooked ? "text-zinc-400 line-through dark:text-zinc-500" : ""

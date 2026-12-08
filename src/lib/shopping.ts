@@ -5,7 +5,7 @@
  */
 
 import { aisleRank } from "@/lib/aisles";
-import { daysBetween } from "@/lib/dates";
+import { groupIntoBatches } from "@/lib/batches";
 import { canonicalKey, covers } from "@/lib/fridge";
 import { packagingTare } from "@/lib/pantry";
 import { formatQuantity } from "@/lib/quantity";
@@ -37,92 +37,6 @@ export type ShoppingLine = {
   /** Distinct source names merged into this line, when more than one. */
   mergedFrom?: string[];
 };
-
-/**
- * How long one cook feeds you. Portions of a recipe within this many days of
- * the first one are that same batch; a portion further out is a fresh cook
- * that needs its own ingredients.
- *
- * Measured from the batch's start rather than portion to portion, so dragging
- * a meal past a couple of nights out doesn't split one cook into two — the
- * holes in a week are the whole reason drag-and-drop exists. The cost is that
- * cooking the same recipe twice inside a week reads as one batch; a week is
- * about as long as prepped food keeps, so that's the rarer case.
- */
-const BATCH_SPAN_DAYS = 6;
-
-/** One cook: the portions of a recipe eaten across consecutive-ish days. */
-export type MealBatch = {
-  recipeId: string;
-  recipe: NonNullable<PlannedMealWithFullRecipe["recipes"]>;
-  /** The day it's assumed to have been cooked — its first planned portion. */
-  cookedOn: string;
-  /** The last day a portion of it is eaten. */
-  lastDay: string;
-  /** Every portion in the batch, including any falling outside the week. */
-  portions: number;
-  /** Ticked off as cooked on the calendar or week view. */
-  cooked: boolean;
-  /** Buy for the portions planned rather than for the whole recipe. */
-  scaleToPortions: boolean;
-};
-
-/**
- * Group planned portions into batches, one per trip to the stove.
- *
- * Meal prep cooks once and eats across days, so ingredients belong to the
- * cook, not to each plate. Portions of the same recipe on consecutive-ish
- * days are one batch; a longer gap starts another.
- */
-export function groupIntoBatches(
-  planned: PlannedMealWithFullRecipe[],
-): MealBatch[] {
-  const byRecipe = new Map<string, PlannedMealWithFullRecipe[]>();
-  for (const meal of planned) {
-    if (!meal.recipes) continue;
-    const list = byRecipe.get(meal.recipe_id) ?? [];
-    list.push(meal);
-    byRecipe.set(meal.recipe_id, list);
-  }
-
-  const batches: MealBatch[] = [];
-
-  for (const meals of byRecipe.values()) {
-    const sorted = [...meals].sort((a, b) =>
-      a.planned_on.localeCompare(b.planned_on),
-    );
-
-    let current: MealBatch | null = null;
-
-    for (const meal of sorted) {
-      if (
-        !current ||
-        daysBetween(current.cookedOn, meal.planned_on) > BATCH_SPAN_DAYS
-      ) {
-        current = {
-          recipeId: meal.recipe_id,
-          recipe: meal.recipes!,
-          cookedOn: meal.planned_on,
-          lastDay: meal.planned_on,
-          portions: 0,
-          cooked: false,
-          scaleToPortions: false,
-        };
-        batches.push(current);
-      }
-      current.lastDay = meal.planned_on; // sorted, so the latest so far
-      current.portions += meal.servings || 1;
-      // Cooking is one event for the whole batch, so any portion marked
-      // cooked means the ingredients were already bought.
-      current.cooked ||= meal.cooked;
-      // The choice belongs to the cook, so any row carrying it sets it for
-      // the whole batch — that's how the action writes it back, too.
-      current.scaleToPortions ||= meal.scale_to_portions;
-    }
-  }
-
-  return batches;
-}
 
 /**
  * A batch planned for fewer portions than the recipe yields, where the two
@@ -178,7 +92,9 @@ export function flattenPlannedMeals(
   const choices: PortionChoice[] = [];
   const skipped = { cooked: 0, past: 0 };
 
-  for (const batch of groupIntoBatches(planned)) {
+  // Rows with no recipe attached can't contribute ingredients, and would
+  // otherwise open a batch that nothing could be read from.
+  for (const batch of groupIntoBatches(planned.filter((m) => m.recipes))) {
     if (batch.cooked) {
       skipped.cooked++;
       continue;
@@ -199,7 +115,7 @@ export function flattenPlannedMeals(
       continue;
     }
 
-    const { recipe } = batch;
+    const recipe = batch.meals[0].recipes!;
     const baseServings = recipe.servings || 1;
     const planned = batch.portions / baseServings;
 
