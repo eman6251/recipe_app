@@ -89,7 +89,10 @@ export default async function ShoppingPage() {
             &ldquo;scallions&rdquo; from one recipe and &ldquo;green
             onions&rdquo; from another become one line. Anything in your{" "}
             <strong>pantry</strong> is left off unless what you&apos;ve
-            planned would run you out. Check items off as you shop — ticks are saved to
+            planned would run you out — but only where the names match the
+            same product, so the peppercorns in your cupboard don&apos;t
+            cancel the bell peppers in a recipe. How many were left off is
+            shown at the top, and they&apos;re listed at the bottom. Check items off as you shop — ticks are saved to
             your account, so what you cross off on a laptop is already crossed
             off on your phone. They last until you plan something new, since
             that&rsquo;s the point the list stops being the one you shopped.

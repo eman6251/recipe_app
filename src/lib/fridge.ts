@@ -49,7 +49,18 @@ export function canonicalKey(item: string): string {
   return (stripped.length > 0 ? stripped : all).join(" ");
 }
 
-/** Does `have` (a fridge/pantry term) cover `need` (an ingredient line item)? */
+/**
+ * Does `have` (a fridge term) cover `need` (an ingredient line item)?
+ *
+ * Deliberately forgiving, and therefore only safe where a false positive is
+ * cheap: it offers a recipe you turn out to be one ingredient short of, and
+ * you notice in the kitchen. Note that it reads a short term as covering any
+ * longer one containing it, so "pepper" covers "bell peppers" and "milk"
+ * covers "coconut milk".
+ *
+ * Do not reuse it to decide what to leave off a shopping list. That wants an
+ * exact match on `canonicalKey` — see buildShoppingList, which explains why.
+ */
 export function covers(have: string, need: string): boolean {
   const haveTokens = tokens(have);
   const needTokens = tokens(need);

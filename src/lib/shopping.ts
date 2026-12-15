@@ -6,7 +6,7 @@
 
 import { aisleRank } from "@/lib/aisles";
 import { groupIntoBatches } from "@/lib/batches";
-import { canonicalKey, covers } from "@/lib/fridge";
+import { canonicalKey } from "@/lib/fridge";
 import { packagingTare } from "@/lib/pantry";
 import { formatQuantity } from "@/lib/quantity";
 import type { PantryItem } from "@/lib/types";
@@ -255,7 +255,35 @@ export function buildShoppingList(
       mergedFrom: g.sourceNames.size > 1 ? [...g.sourceNames] : undefined,
     };
 
-    const match = pantry.find((p) => covers(p.name, g.item));
+    /*
+     * A staple counts only if it's the same product this line groups under.
+     *
+     * This used to ask fridge.ts's `covers`, which is forgiving by design:
+     * any staple whose words all appear in the line was taken to cover it.
+     * For a pantry that is exactly backwards. "Pepper" — the peppercorns
+     * everyone keeps — swallowed "bell peppers", and the same rule hid
+     * coconut milk behind milk, almond flour behind flour, peanut butter
+     * behind butter and balsamic vinegar behind vinegar. The modifier is
+     * the product, not a detail, and the line vanished from the list with
+     * nothing to show it ever existed.
+     *
+     * The two matchers cost different things when wrong. A false positive
+     * in "what can I make?" offers a recipe you're an ingredient short of,
+     * and you find out while cooking. A false positive here deletes food
+     * from your shopping list, and you find out at dinner. So this one is
+     * exact, and the standard is the one the list already groups by: if two
+     * names would merge into a single line to buy, a staple of one is a
+     * staple of the other, and otherwise they're separate things. Plurals
+     * and size words still match, since canonicalKey folds those.
+     *
+     * Run through the same alias map as the line itself, so a synonym you
+     * taught the app — "scallions" for "green onions" — still works, while
+     * a relationship the app inferred on its own never does.
+     */
+    const match = pantry.find((p) => {
+      const pantryKey = canonicalKey(p.name);
+      return (aliases?.get(pantryKey) ?? pantryKey) === key;
+    });
 
     if (!match) {
       toBuy.push(line);

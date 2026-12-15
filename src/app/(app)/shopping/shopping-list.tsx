@@ -103,9 +103,18 @@ export function ShoppingList({
     return () => clearTimeout(timer);
   }, [checked]);
 
+  /*
+   * Everything missing from the list, counted where you'll see it.
+   *
+   * The pantry count used to appear only as the heading of a collapsed
+   * section further down, so a staple wrongly swallowing an ingredient took
+   * the line away with nothing on screen to suggest anything had happened.
+   * A number here is what makes a wrong one noticeable.
+   */
   const skippedParts = [
     skipped.cooked > 0 ? `${skipped.cooked} already cooked` : null,
     skipped.past > 0 ? `${skipped.past} past their cook day` : null,
+    covered.length > 0 ? `${covered.length} in your pantry` : null,
   ].filter(Boolean);
   const skippedNote =
     skippedParts.length > 0 ? `Left off: ${skippedParts.join(", ")}` : null;
@@ -299,6 +308,11 @@ export function ShoppingList({
           <summary className="cursor-pointer text-sm font-medium text-zinc-600 dark:text-zinc-400">
             Already in your pantry ({covered.length})
           </summary>
+          <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+            Left off because you keep them in. A staple only covers an
+            ingredient of the same name — &ldquo;pepper&rdquo; won&apos;t
+            stand in for bell peppers.
+          </p>
           <ul className="mt-3 flex flex-wrap gap-1.5">
             {covered.map((line) => (
               <li
